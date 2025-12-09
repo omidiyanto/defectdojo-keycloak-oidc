@@ -1,0 +1,172 @@
+# This docker-compose.yml file  is fully functional to evaluate DefectDojo
+# in your local environment.
+#
+# Although Docker Compose is one of the supported installation methods to
+# deploy a containerized DefectDojo in a production environment, the
+# docker-compose.yml file is not intended for production use without first
+# customizing it to your particular situation.
+---
+services:
+  nginx:
+    build:
+      context: ./
+      dockerfile: "Dockerfile.nginx-${DEFECT_DOJO_OS:-debian}"
+    image: "defectdojo/defectdojo-nginx:${NGINX_VERSION:-latest}"
+    depends_on:
+      uwsgi:
+        condition: service_started
+    environment:
+      NGINX_METRICS_ENABLED: "${NGINX_METRICS_ENABLED:-false}"
+      DD_UWSGI_HOST: "${DD_UWSGI_HOST:-uwsgi}"
+      DD_UWSGI_PORT: "${DD_UWSGI_PORT:-3031}"
+      DD_EMAIL_URL: "smtp://SMTP_SERVER_ADDR:SMTP_PORT"
+      DD_SITE_URL: "https://defectdojo.omidiyanto.local"
+      DD_DEFAULT_FROM_EMAIL: "DejectDojo <vms-noreply@omidiyanto.local>"
+    volumes:
+      - defectdojo_media:/usr/share/nginx/html/media
+    ports:
+      - target: 8080
+        published: ${DD_PORT:-8380}
+        protocol: tcp
+        mode: host
+      - target: 8443
+        published: ${DD_TLS_PORT:-8343}
+        protocol: tcp
+        mode: host
+  uwsgi:
+    build:
+      context: ./
+      dockerfile: "Dockerfile.django-${DEFECT_DOJO_OS:-debian}"
+      target: django
+    image: "defectdojo/defectdojo-django:${DJANGO_VERSION:-latest}"
+    depends_on:
+      initializer:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_started
+      redis:
+        condition: service_started
+    entrypoint: ['/wait-for-it.sh', '${DD_DATABASE_HOST:-postgres}:${DD_DATABASE_PORT:-5432}', '-t', '30', '--', '/entrypoint-uwsgi.sh']
+    environment:
+      DD_EMAIL_URL: "smtp://SMTP_SERVER_ADDR:SMTP_PORT"
+      DD_SITE_URL: "https://defectdojo.omidiyanto.local"
+      DD_DEFAULT_FROM_EMAIL: "DejectDojo <vms-noreply@omidiyanto.local>"
+      DD_DEBUG: 'True'
+      DD_TIME_ZONE: "Asia/Jakarta"
+      DD_SECURE_PROXY_SSL_HEADER: "True"
+      DD_CSRF_TRUSTED_ORIGINS: "https://defectdojo.omidiyanto.local"
+      DD_DJANGO_METRICS_ENABLED: "${DD_DJANGO_METRICS_ENABLED:-False}"
+      DD_ALLOWED_HOSTS: "${DD_ALLOWED_HOSTS:-*}"
+      DD_DATABASE_URL: ${DD_DATABASE_URL:-postgresql://defectdojo:defectdojo@postgres:5432/defectdojo}
+      DD_CELERY_BROKER_URL: ${DD_CELERY_BROKER_URL:-redis://redis:6379/0}
+      DD_SECRET_KEY: "${DD_SECRET_KEY:-hhZCp@D28z!n@NED*yB!ROMt+WzsY*iq}"
+      DD_CREDENTIAL_AES_256_KEY: "${DD_CREDENTIAL_AES_256_KEY:-&91a*agLqesc*0DJ+2*bAbsUZfR*4nLw}"
+      DD_DATABASE_READINESS_TIMEOUT: "${DD_DATABASE_READINESS_TIMEOUT:-30}"
+      DD_SESSION_COOKIE_SECURE: "true"
+      DD_CSRF_COOKIE_SECURE: "true"
+      DD_SECURE_SSL_REDIRECT: "false"
+      DD_SOCIAL_AUTH_KEYCLOAK_OAUTH2_ENABLED: "true"
+      DD_SOCIAL_AUTH_KEYCLOAK_KEY: "defectdojo"
+      DD_SOCIAL_AUTH_KEYCLOAK_SECRET: "O7X60REUoul1iQMGsE2lUQGtpwNPJVvR"
+      DD_SOCIAL_AUTH_KEYCLOAK_PUBLIC_KEY: "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqm0XsypnJpLlxo+ALHWXu0K+vU7J3jNo/YgLpWRo/TOwG2X98ElWd6beg1h1VNQBoXpFk+740M/BeNyxYJIpFS6IjLzU3zcHhYnJkHXPHB8jzbk3mN4nyBFnRhMAhP17Ze+WvAdBG55ZvHB+vnS1+mW6jrRLBbB2pYyfOydNYMipHdHg4eYnmaLFjNohJZE0oFCcR4xVSwOH2S4Ib+43iCcso70uGtCI/Y+39z6D7ZzqfOxOmViXZezqT8AeCb0cU1nUqo5b5LBpGXbEBMW2KfuInLgn/gygNyyuQh9Jt2dwxtWtvohaMiE1HhBse59EIsonlREfM9WeoxQmt5ONJQIDAQAB"
+      DD_SOCIAL_AUTH_KEYCLOAK_AUTHORIZATION_URL: "https://sso.omidiyanto.local/realms/omidiyanto.local/protocol/openid-connect/auth"
+      DD_SOCIAL_AUTH_KEYCLOAK_ACCESS_TOKEN_URL: "https://sso.omidiyanto.local/realms/omidiyanto.local/protocol/openid-connect/token"
+      DD_SOCIAL_AUTH_KEYCLOAK_LOGIN_BUTTON_TEXT: "Login with SSO Satnusa"
+    volumes:
+        - type: bind
+          source: ./docker/extra_settings
+          target: /app/docker/extra_settings
+        - "defectdojo_media:${DD_MEDIA_ROOT:-/app/media}"
+        - ./docker/local_settings.py:/app/dojo/settings/local_settings.py
+  celerybeat:
+    image: "defectdojo/defectdojo-django:${DJANGO_VERSION:-latest}"
+    depends_on:
+      initializer:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_started
+      redis:
+        condition: service_started
+    entrypoint: ['/wait-for-it.sh', '${DD_DATABASE_HOST:-postgres}:${DD_DATABASE_PORT:-5432}', '-t', '30', '--', '/entrypoint-celery-beat.sh']
+    environment:
+      DD_EMAIL_URL: "smtp://SMTP_SERVER_ADDR:SMTP_PORT"
+      DD_SITE_URL: "https://defectdojo.omidiyanto.local"
+      DD_DEFAULT_FROM_EMAIL: "DejectDojo <vms-noreply@omidiyanto.local>"
+      DD_SECURE_PROXY_SSL_HEADER: "True"
+      DD_TIME_ZONE: "Asia/Jakarta"
+      DD_DATABASE_URL: ${DD_DATABASE_URL:-postgresql://defectdojo:defectdojo@postgres:5432/defectdojo}
+      DD_CELERY_BROKER_URL: ${DD_CELERY_BROKER_URL:-redis://redis:6379/0}
+      DD_SECRET_KEY: "${DD_SECRET_KEY:-hhZCp@D28z!n@NED*yB!ROMt+WzsY*iq}"
+      DD_CREDENTIAL_AES_256_KEY: "${DD_CREDENTIAL_AES_256_KEY:-&91a*agLqesc*0DJ+2*bAbsUZfR*4nLw}"
+      DD_DATABASE_READINESS_TIMEOUT: "${DD_DATABASE_READINESS_TIMEOUT:-30}"
+    volumes:
+        - type: bind
+          source: ./docker/extra_settings
+          target: /app/docker/extra_settings
+        - ./docker/local_settings.py:/app/dojo/settings/local_settings.py
+  celeryworker:
+    image: "defectdojo/defectdojo-django:${DJANGO_VERSION:-latest}"
+    depends_on:
+      initializer:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_started
+      redis:
+        condition: service_started
+    entrypoint: ['/wait-for-it.sh', '${DD_DATABASE_HOST:-postgres}:${DD_DATABASE_PORT:-5432}', '-t', '30', '--', '/entrypoint-celery-worker.sh']
+    environment:
+      DD_SECURE_PROXY_SSL_HEADER: "True"
+      DD_TIME_ZONE: "Asia/Jakarta"
+      DD_DATABASE_URL: ${DD_DATABASE_URL:-postgresql://defectdojo:defectdojo@postgres:5432/defectdojo}
+      DD_CELERY_BROKER_URL: ${DD_CELERY_BROKER_URL:-redis://redis:6379/0}
+      DD_SECRET_KEY: "${DD_SECRET_KEY:-hhZCp@D28z!n@NED*yB!ROMt+WzsY*iq}"
+      DD_CREDENTIAL_AES_256_KEY: "${DD_CREDENTIAL_AES_256_KEY:-&91a*agLqesc*0DJ+2*bAbsUZfR*4nLw}"
+      DD_DATABASE_READINESS_TIMEOUT: "${DD_DATABASE_READINESS_TIMEOUT:-30}"
+      DD_EMAIL_URL: "smtp://SMTP_SERVER_ADDR:SMTP_PORT"
+      DD_DEFAULT_FROM_EMAIL: "DejectDojo <vms-noreply@omidiyanto.local>"
+    volumes:
+        - type: bind
+          source: ./docker/extra_settings
+          target: /app/docker/extra_settings
+        - "defectdojo_media:${DD_MEDIA_ROOT:-/app/media}"
+        - ./docker/local_settings.py:/app/dojo/settings/local_settings.py
+  initializer:
+    image: "defectdojo/defectdojo-django:${DJANGO_VERSION:-latest}"
+    depends_on:
+      postgres:
+        condition: service_started
+    entrypoint: ['/wait-for-it.sh', '${DD_DATABASE_HOST:-postgres}:${DD_DATABASE_PORT:-5432}', '--', '/entrypoint-initializer.sh']
+    environment:
+      DD_DATABASE_URL: ${DD_DATABASE_URL:-postgresql://defectdojo:defectdojo@postgres:5432/defectdojo}
+      DD_ADMIN_USER: "${DD_ADMIN_USER:-admin}"
+      DD_ADMIN_MAIL: "${DD_ADMIN_USER:-admin@defectdojo.local}"
+      DD_ADMIN_FIRST_NAME: "${DD_ADMIN_FIRST_NAME:-Admin}"
+      DD_ADMIN_LAST_NAME: "${DD_ADMIN_LAST_NAME:-User}"
+      DD_INITIALIZE: "${DD_INITIALIZE:-true}"
+      DD_SECRET_KEY: "${DD_SECRET_KEY:-hhZCp@D28z!n@NED*yB!ROMt+WzsY*iq}"
+      DD_CREDENTIAL_AES_256_KEY: "${DD_CREDENTIAL_AES_256_KEY:-&91a*agLqesc*0DJ+2*bAbsUZfR*4nLw}"
+      DD_DATABASE_READINESS_TIMEOUT: "${DD_DATABASE_READINESS_TIMEOUT:-30}"
+      DD_EMAIL_URL: "smtp://SMTP_SERVER_ADDR:SMTP_PORT"
+      DD_SITE_URL: "https://defectdojo.omidiyanto.local"
+      DD_DEFAULT_FROM_EMAIL: "DejectDojo <vms-noreply@omidiyanto.local>"
+    volumes:
+        - type: bind
+          source: ./docker/extra_settings
+          target: /app/docker/extra_settings
+  postgres:
+    image: postgres:17.5-alpine@sha256:6567bca8d7bc8c82c5922425a0baee57be8402df92bae5eacad5f01ae9544daa
+    environment:
+      POSTGRES_DB: ${DD_DATABASE_NAME:-defectdojo}
+      POSTGRES_USER: ${DD_DATABASE_USER:-defectdojo}
+      POSTGRES_PASSWORD: ${DD_DATABASE_PASSWORD:-defectdojo}
+    volumes:
+      - defectdojo_postgres:/var/lib/postgresql/data
+  redis:
+    # Pinning to this version due to licensing constraints
+    image: redis:7.2.10-alpine@sha256:395ccd7ee4db0867de0d0410f4712a9e0331cff9fdbd864f71ec0f7982d3ffe6
+    volumes:
+      - defectdojo_redis:/data
+volumes:
+  defectdojo_postgres: {}
+  defectdojo_media: {}
+  defectdojo_redis: {}
